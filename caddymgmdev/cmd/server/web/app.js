@@ -1848,6 +1848,7 @@ function hostSortValue(site, key) {
   switch (key) {
     case "visibility": return visibilityForSite(site).label;
     case "protocol": return protocolForSite(site);
+    case "tlsVersions": return tlsVersionsForSite(site).label;
     case "mode": return site.mode === "static" ? "Static" : "Proxy";
     case "target": return site.mode === "static" ? site.root : site.upstream;
     case "upstreamTls": return site.mode === "proxy" ? (site.skipTlsVerify ? "Skipped" : "Verified") : "-";
@@ -1965,54 +1966,72 @@ function renderSiteList(container, editable, table) {
     row.className = `site-row ${editable ? "site-row-editable" : "site-row-dashboard"}`;
     row.innerHTML = editable
       ? `
-          <span class="badge"></span>
-          <strong></strong>
-          <span class="badge"></span>
-          <span></span>
-          <span class="target"></span>
-          <span class="badge"></span>
-          <span class="badge"></span>
-          <span class="badge"></span>
-          <span class="target"></span>
           <div class="site-actions"></div>
+          <span class="badge site-protocol"></span>
+          <span class="badge site-tls-versions"></span>
+          <strong class="site-address"></strong>
+          <span class="badge site-visibility"></span>
+          <span class="site-mode"></span>
+          <span class="target site-target"></span>
+          <span class="badge site-upstream-tls"></span>
+          <span class="badge site-status"></span>
+          <span class="badge site-authentication"></span>
+          <span class="target site-comment"></span>
         `
       : `
-          <span class="badge"></span>
-          <strong></strong>
-          <span class="badge"></span>
-          <span></span>
-          <span class="target"></span>
-          <span class="badge"></span>
-          <span class="badge"></span>
-          <span class="badge"></span>
-          <span class="target"></span>
+          <span class="badge site-protocol"></span>
+          <strong class="site-address"></strong>
+          <span class="badge site-visibility"></span>
+          <span class="site-mode"></span>
+          <span class="target site-target"></span>
+          <span class="badge site-upstream-tls"></span>
+          <span class="badge site-status"></span>
+          <span class="badge site-authentication"></span>
+          <span class="target site-comment"></span>
         `;
-    row.children[1].textContent = site.address;
+    const protocolCell = row.querySelector(".site-protocol");
+    const addressCell = row.querySelector(".site-address");
+    const visibilityCell = row.querySelector(".site-visibility");
+    const modeCell = row.querySelector(".site-mode");
+    const targetCell = row.querySelector(".site-target");
+    const upstreamTLSCell = row.querySelector(".site-upstream-tls");
+    const statusCell = row.querySelector(".site-status");
+    const authenticationCell = row.querySelector(".site-authentication");
+    const commentCell = row.querySelector(".site-comment");
+    addressCell.textContent = site.address;
     const visibility = visibilityForSite(site);
-    row.children[2].textContent = visibility.label;
-    row.children[2].classList.add(visibility.className);
-    row.children[2].title = visibility.description;
+    visibilityCell.textContent = visibility.label;
+    visibilityCell.classList.add(visibility.className);
+    visibilityCell.title = visibility.description;
     const protocol = protocolForSite(site);
-    row.children[0].textContent = protocol;
-    row.children[0].classList.toggle("secure", protocol === "https");
-    row.children[0].classList.toggle("warn", protocol === "http");
-    row.children[3].textContent = site.mode === "static" ? "Static" : "Proxy";
-    row.children[4].textContent = site.mode === "static" ? site.root : site.upstream;
-    row.children[5].textContent = site.mode === "proxy" ? (site.skipTlsVerify ? "Skipped" : "Verified") : "-";
-    row.children[5].classList.toggle("secure", site.mode === "proxy" && !site.skipTlsVerify);
-    row.children[5].classList.toggle("warn", site.mode === "proxy" && !!site.skipTlsVerify);
-    row.children[5].classList.toggle("off", site.mode !== "proxy");
-    row.children[6].textContent = site.enabled ? "Active" : "Inactive";
-    row.children[6].classList.toggle("status-active", site.enabled);
-    row.children[6].classList.toggle("status-inactive", !site.enabled);
-    const authentication = authenticationForSite(site);
-    row.children[7].textContent = authentication.label;
-    row.children[7].classList.toggle("secure", authentication.key !== "disabled");
-    row.children[7].classList.toggle("off", authentication.key === "disabled");
-    row.children[8].textContent = site.comment || "-";
-    row.children[8].title = site.comment || "";
+    protocolCell.textContent = protocol;
+    protocolCell.classList.toggle("secure", protocol === "https");
+    protocolCell.classList.toggle("warn", protocol === "http");
     if (editable) {
-      const actions = row.children[9];
+      const tlsVersions = tlsVersionsForSite(site);
+      const tlsVersionsCell = row.querySelector(".site-tls-versions");
+      tlsVersionsCell.textContent = tlsVersions.label;
+      tlsVersionsCell.classList.toggle("secure", tlsVersions.enabled);
+      tlsVersionsCell.classList.toggle("off", !tlsVersions.enabled);
+      tlsVersionsCell.title = tlsVersions.enabled ? "Configured TLS protocol range" : "TLS is disabled for this host";
+    }
+    modeCell.textContent = site.mode === "static" ? "Static" : "Proxy";
+    targetCell.textContent = site.mode === "static" ? site.root : site.upstream;
+    upstreamTLSCell.textContent = site.mode === "proxy" ? (site.skipTlsVerify ? "Skipped" : "Verified") : "-";
+    upstreamTLSCell.classList.toggle("secure", site.mode === "proxy" && !site.skipTlsVerify);
+    upstreamTLSCell.classList.toggle("warn", site.mode === "proxy" && !!site.skipTlsVerify);
+    upstreamTLSCell.classList.toggle("off", site.mode !== "proxy");
+    statusCell.textContent = site.enabled ? "Active" : "Inactive";
+    statusCell.classList.toggle("status-active", site.enabled);
+    statusCell.classList.toggle("status-inactive", !site.enabled);
+    const authentication = authenticationForSite(site);
+    authenticationCell.textContent = authentication.label;
+    authenticationCell.classList.toggle("secure", authentication.key !== "disabled");
+    authenticationCell.classList.toggle("off", authentication.key === "disabled");
+    commentCell.textContent = site.comment || "-";
+    commentCell.title = site.comment || "";
+    if (editable) {
+      const actions = row.querySelector(".site-actions");
       actions.append(createSiteActionButton("Edit", "secondary", () => {
         showView("proxy-hosts");
         editSite(site);
@@ -2023,7 +2042,6 @@ function renderSiteList(container, editable, table) {
       actions.append(
         createSiteActionButton("Delete", "danger", () => deleteSiteByID(site.id, site.address)),
       );
-      row.prepend(actions);
     }
     container.append(row);
   }
@@ -2969,6 +2987,13 @@ function getMode() {
 
 function protocolForSite(site) {
   return site?.tlsMode && site.tlsMode !== "off" ? "https" : "http";
+}
+
+function tlsVersionsForSite(site) {
+  if (!site?.tlsMode || site.tlsMode === "off") return { enabled: false, label: "Off" };
+  const minimum = site.tlsMinVersion === "tls1.3" ? "TLS 1.3" : "TLS 1.2";
+  const maximum = site.tlsMaxVersion === "tls1.2" ? "TLS 1.2" : "TLS 1.3";
+  return { enabled: true, label: minimum === maximum ? minimum : `${minimum}–${maximum}` };
 }
 
 function visibilityForSite(site) {

@@ -990,7 +990,7 @@ h2 {
 }
 
 #view-proxy-hosts .site-table-scroll {
-  --web-host-columns: 178px minmax(72px, .55fr) minmax(170px, 1.2fr) minmax(78px, .65fr) minmax(58px, .48fr) minmax(185px, 1.45fr) minmax(92px, .72fr) minmax(72px, .62fr) minmax(94px, .78fr) minmax(120px, 1fr);
+  --web-host-columns: 178px minmax(72px, .55fr) minmax(86px, .68fr) minmax(170px, 1.2fr) minmax(78px, .65fr) minmax(58px, .48fr) minmax(185px, 1.45fr) minmax(92px, .72fr) minmax(72px, .62fr) minmax(94px, .78fr) minmax(120px, 1fr);
 }
 
 #view-proxy-hosts .table-head,
@@ -3182,7 +3182,7 @@ fieldset { gap: 10px; padding: 8px; }
 
 /* Keep host headings, filters and values on identical column boundaries. */
 #view-proxy-hosts .web-host-table {
-  min-width: 1300px;
+  min-width: 1380px;
   padding: 0 10px;
 }
 

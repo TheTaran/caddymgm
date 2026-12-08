@@ -9,7 +9,7 @@ COPY go.sum ./
 COPY cmd ./cmd
 RUN go build -ldflags "-X main.version=${VERSION}" -o /out/caddymgm ./cmd/server
 
-FROM alpine:3.24
+FROM alpine:3.25
 
 RUN apk upgrade --no-cache \
   && apk add --no-cache ca-certificates \

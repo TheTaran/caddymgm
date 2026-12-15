@@ -151,6 +151,39 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Check release-specific Caddy image
+        id: caddy-release-image
+        if: (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && steps.release-tag.outputs.is_release == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="${CADDY_IMAGE_NAME}:${{ steps.release-tag.outputs.version }}"
+          inspect_output="$(docker buildx imagetools inspect "${image}" 2>&1)" && inspect_status=0 || inspect_status=$?
+          if [[ "${inspect_status}" -eq 0 ]]; then
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          elif grep -qiE 'not found|manifest unknown' <<< "${inspect_output}"; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Unable to verify ${image}: ${inspect_output}" >&2
+            exit 1
+          fi
+
+      - name: Build release-specific Caddy image
+        if: (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && steps.release-tag.outputs.is_release == 'true' && steps.caddy-release-image.outputs.build == 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: ./caddy
+          pull: true
+          build-args: |
+            CADDY_VERSION=${{ steps.caddy-image.outputs.caddy_version }}
+            CADDY_GEOIP_MODULE_VERSION=${{ steps.caddy-image.outputs.geoip_version }}
+          push: true
+          tags: |
+            ${{ env.CADDY_IMAGE_NAME }}:${{ steps.release-tag.outputs.version }}
+            ${{ env.CADDY_IMAGE_NAME }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
   release:
     needs: build
     if: needs.build.outputs.is_release == 'true'

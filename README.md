@@ -58,11 +58,85 @@ Each token can be granted only the scopes it needs. Existing tokens can be renam
 | `hosts:read` / `hosts:write` | List and inspect web hosts; create, update, enable, disable, or delete hosts. Write actions are staged for Apply. |
 | `protection:read` / `protection:write` | Read or update global web protection and manual IP/DNS lists. Write actions are staged for Apply. |
 | `certificates:read` / `certificates:write` | Read certificate and ACME-authority information or replace ACME authorities. Write actions are staged for Apply. |
+| `certificates:renew` / `certificates:upload` | Force certificate renewal or upload a root CA, respectively. |
 | `settings:read` / `settings:write` | Read non-secret settings, update log retention immediately, or stage client-IP and forwarding changes. |
 | `logs:read` | Read recent access logs for a selected web host; sensitive request headers are excluded. |
+| `logs:service` / `logs:oidc` | Read Caddy service logs or OIDC events, respectively. |
 | `reports:read` | Read component versions and pending changes; create security, geographic access, and MCP-usage reports. |
+| `config:apply` | Apply all pending Caddy changes, including those created by other users. |
+| `auth:read` / `auth:write` | Read or update the website OIDC provider configuration. |
+| `tokens:read` / `tokens:write` | Read MCP token metadata or manage other tokens within the caller's own permissions. |
+| `admin:read` / `admin:write` | Read or update the administrator login and its OIDC settings. |
+| `interface:write` | Update web interface exposure and interface preferences. |
 
 MCP request totals, successes, failures, response bytes, recent calls, and per-tool usage are retained in the MCP report. MCP callers receive only the tools allowed by their token scopes.
+
+### MCP tool reference
+
+Call `POST /mcp` with `Authorization: Bearer <token>` and `Content-Type: application/json`. The endpoint supports `initialize`, `tools/list`, and `tools/call`. Tool results contain JSON encoded as text in the MCP `content` array. IDs returned by the host tools identify web hosts; they are not necessarily identical to their display addresses.
+
+| Tool | Required scope | Arguments | Result or action |
+| --- | --- | --- | --- |
+| `list_web_hosts` | `hosts:read` | None | List managed hosts and certificate metadata. |
+| `get_web_host` | `hosts:read` | `id`: host ID | Read one host and its certificate metadata. |
+| `create_web_host` | `hosts:write` | `site`: complete host configuration | Create a host and stage the change. |
+| `update_web_host` | `hosts:write` | `id`: host ID; `site`: complete host configuration | Replace the host configuration and stage the change. |
+| `set_web_host_enabled` | `hosts:write` | `id`: host ID; `enabled`: boolean | Stage an enabled or disabled state. |
+| `delete_web_host` | `hosts:write` | `id`: host ID | Stage host deletion. |
+| `get_web_protection` | `protection:read` | None | Read the global policy, manual lists, external blocklists and blocked-entry count. |
+| `get_external_blocklist_stats` | `protection:read` | None | Read matching blocked-request counts per external list from retained logs. |
+| `update_global_web_protection` | `protection:write` | `webProtection`: policy object | Replace the global policy and stage the change; manual lists remain unchanged. |
+| `update_manual_ip_lists` | `protection:write` | `manualIpLists`: complete array | Replace all manual allow/block IP and DNS lists and stage the change. |
+| `replace_external_blocklists` | `protection:write` | `externalBlocklists`: complete array of `{name, url}` | Replace the configured external feeds, fetch new entries and stage the change. |
+| `refresh_external_blocklists` | `protection:write` | None | Refresh configured feeds and stage the updated rules. |
+| `list_certificates` | `certificates:read` | None | List authorities and hosts with certificate metadata. |
+| `replace_acme_authorities` | `certificates:write` | `authorities`: complete array | Replace configured ACME authorities and stage the change. |
+| `renew_certificate` | `certificates:renew` | `id`: host ID | Remove the existing local certificate, reload Caddy and trigger renewal; a reload failure can leave the files removed. |
+| `upload_root_ca` | `certificates:upload` | `filename`, `certificate`: PEM text | Upload a CA certificate without overwriting an existing filename. |
+| `get_access_logs` | `logs:read` | `siteId`: host ID; optional `limit`: 1–200, default 50 | Read recent access-log entries for the host. |
+| `get_caddy_service_logs` | `logs:service` | Optional `limit`: 1–200, default 50 | Read recent Caddy service logs. |
+| `get_oidc_events` | `logs:oidc` | Optional `limit`: 1–200, default 50 | Read recent OIDC authentication events, potentially including user details. |
+| `get_settings` | `settings:read` | None | Read selected non-secret settings. |
+| `update_log_settings` | `settings:write` | `logRetention`: integer, minimum 25 | Update log retention immediately without a Caddy reload. |
+| `update_client_ip_settings` | `settings:write` | `clientIp`: settings object | Replace visitor-IP and forwarding settings and stage the change. |
+| `update_web_interface` | `interface:write` | `webInterface`: complete object including `tlsEnabled` | Replace management interface exposure settings and stage the change. |
+| `update_interface_preferences` | `interface:write` | Optional `appName`, `hideLocalDashboardIps` | Update interface preferences immediately. |
+| `get_auth_providers` | `auth:read` | None | Read the website OIDC provider without the client secret. |
+| `update_auth_providers` | `auth:write` | `oidc`: complete provider object | Replace the website OIDC provider and stage the change; an empty client secret preserves the existing one. |
+| `get_admin_authentication` | `admin:read` | None | Read administrator login settings without secrets. |
+| `update_admin_authentication` | `admin:write` | Optional `username`, `password`, `oidc` | Update the administrator login immediately; environment-managed credentials cannot be changed. OIDC is a replacement object. |
+| `list_mcp_tokens` | `tokens:read` | None | List token metadata without secrets or hashes. |
+| `create_mcp_token` | `tokens:write` | `name`; `scopes`: array | Create a token with a subset of the caller's scopes; the secret is returned once. |
+| `update_mcp_token` | `tokens:write` | `id`, `name`, `scopes` | Change another token's name and scopes without rotating it. |
+| `revoke_mcp_token` | `tokens:write` | `id` | Revoke another token. |
+| `get_component_versions` | `reports:read` | None | Read current CaddyMGM, Caddy and Go versions. |
+| `get_pending_changes` | `reports:read` | None | Read the summary of changes waiting to be applied. |
+| `apply_pending_changes` | `config:apply` | None | Apply all pending changes, including changes staged by other users. |
+| `get_security_report` | `reports:read` | Optional `period`: `1h`, `6h`, `1d`, `7d`, `30d` (default `1d`); `siteId`: host ID; `eventLimit`: 0–100 (default 20) | Create a report from retained access logs. |
+| `get_geo_access_report` | `reports:read` | Optional `limit`: 1–200, default 25 | Report locations and top IPs from retained access logs. |
+| `get_mcp_usage_report` | `reports:read` | None | Read recorded request totals, results, response bytes and tool usage. |
+
+For example, send these JSON-RPC request bodies to `/mcp`:
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"tools/list"}
+```
+
+```json
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_security_report","arguments":{"period":"1d","eventLimit":10}}}
+```
+
+```json
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"set_web_host_enabled","arguments":{"id":"example.com","enabled":false}}}
+```
+
+The ID in the last example is illustrative: obtain the actual ID with `list_web_hosts`. For `create_web_host` and `update_web_host`, `site` supports fields such as `address`, `mode`, `upstream`, `enabled`, `tlsMode`, `acmeIssuerId`, `tlsMinVersion`, and `tlsMaxVersion`. The full input structure is defined by `sitePayload` in `caddymgmdev/cmd/server/main.go`. `update_web_host` is a replacement, not a partial patch: omitted fields may revert to defaults, so read the current configuration and supply all values to preserve. Similarly, list and authority update tools replace their entire arrays; include entries that should remain.
+
+Caddy-affecting MCP changes are saved as **Pending changes**. Review them with `get_pending_changes` or in the web interface, then use **Apply changes** in the web interface or `apply_pending_changes` with the separate `config:apply` scope. Applying affects all pending changes, including changes made by others. Applying a host deletion also removes its managed log and locally managed certificate files when applicable. Certificate renewal is an immediate operation rather than a staged change.
+
+Token management cannot change or revoke the caller's own token, grant permissions the caller lacks, or manage a token that has permissions the caller lacks. New scopes are unchecked by default. Administrator authentication changes take effect immediately; an empty OIDC client secret preserves the existing secret, and authentication enablement flags are controlled by the environment.
+
+The MCP usage report retains at most the latest 10,000 recorded requests. It reports response bytes, not AI model tokens or model costs. Request-level authentication, token management and scoped authorization are independent of those usage figures.
 
 ## Screenshots
 

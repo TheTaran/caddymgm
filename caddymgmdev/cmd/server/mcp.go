@@ -1,12 +1,16 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
@@ -15,7 +19,7 @@ import (
 
 const mcpJSONBodyLimit = 256 << 10
 
-var mcpAllowedScopes = []string{"hosts:read", "hosts:write", "protection:read", "protection:write", "certificates:read", "certificates:write", "logs:read", "settings:read", "settings:write", "reports:read"}
+var mcpAllowedScopes = []string{"hosts:read", "hosts:write", "protection:read", "protection:write", "certificates:read", "certificates:write", "certificates:renew", "certificates:upload", "logs:read", "logs:service", "logs:oidc", "settings:read", "settings:write", "interface:write", "reports:read", "config:apply", "auth:read", "auth:write", "tokens:read", "tokens:write", "admin:read", "admin:write"}
 
 type mcpRequest struct {
 	JSONRPC string         `json:"jsonrpc"`
@@ -253,23 +257,57 @@ func mcpToolsForToken(token MCPToken) []mcpTool {
 		{"set_web_host_enabled", "Enable or disable a web host. The change is staged and must be applied separately in CaddyMGM.", object(map[string]any{"id": stringField("Web host ID."), "enabled": map[string]any{"type": "boolean"}}), "hosts:write"},
 		{"delete_web_host", "Delete a web host. The change is staged and must be applied separately in CaddyMGM.", object(map[string]any{"id": stringField("Web host ID.")}), "hosts:write"},
 		{"get_web_protection", "Read the global web protection policy and manual IP lists.", object(map[string]any{}), "protection:read"},
+		{"get_external_blocklist_stats", "Read matching blocked-request counts per external list from retained logs.", object(map[string]any{}), "protection:read"},
 		{"update_global_web_protection", "Update the global country protection policy. IP lists remain unchanged. The change is staged.", object(map[string]any{"webProtection": map[string]any{"type": "object"}}), "protection:write"},
 		{"update_manual_ip_lists", "Replace global manual allow/block IP and DNS lists. The change is staged.", object(map[string]any{"manualIpLists": map[string]any{"type": "array"}}), "protection:write"},
+		{"replace_external_blocklists", "Replace external blocklists, fetching new feeds. The change is staged.", object(map[string]any{"externalBlocklists": map[string]any{"type": "array"}}), "protection:write"},
+		{"refresh_external_blocklists", "Refresh all configured external blocklists and stage the change.", object(map[string]any{}), "protection:write"},
 		{"list_certificates", "List configured ACME authorities and managed certificate expiry information.", object(map[string]any{}), "certificates:read"},
 		{"replace_acme_authorities", "Replace configured ACME authorities. The change is staged and must be applied separately in CaddyMGM.", object(map[string]any{"authorities": map[string]any{"type": "array"}}), "certificates:write"},
+		{"renew_certificate", "Force certificate renewal for an enabled ACME host; this removes existing local certificate files and reloads Caddy.", object(map[string]any{"id": stringField("Web host ID.")}), "certificates:renew"},
+		{"upload_root_ca", "Upload a PEM-encoded root CA certificate without replacing existing files.", object(map[string]any{"filename": stringField("Certificate filename."), "certificate": stringField("PEM-encoded certificate.")}), "certificates:upload"},
 		{"get_access_logs", "Read recent access logs for a web host. Sensitive request headers are not included.", object(map[string]any{"siteId": stringField("Web host ID."), "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 200}}), "logs:read"},
+		{"get_caddy_service_logs", "Read recent Caddy service logs.", object(map[string]any{"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 200}}), "logs:service"},
+		{"get_oidc_events", "Read recent OIDC authentication events, including user information.", object(map[string]any{"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 200}}), "logs:oidc"},
 		{"get_settings", "Read non-secret CaddyMGM settings.", object(map[string]any{}), "settings:read"},
 		{"update_log_settings", "Update log retention. This does not reload Caddy.", object(map[string]any{"logRetention": map[string]any{"type": "integer", "minimum": 25}}), "settings:write"},
 		{"update_client_ip_settings", "Update visitor IP source and forwarding settings. The change is staged.", object(map[string]any{"clientIp": map[string]any{"type": "object"}}), "settings:write"},
+		{"update_web_interface", "Replace the management web interface host, upstream, TLS and ACME settings. The change is staged.", object(map[string]any{"webInterface": map[string]any{"type": "object"}}), "interface:write"},
+		{"update_interface_preferences", "Update interface name or hide local dashboard IPs. The change takes effect immediately.", object(map[string]any{"appName": stringField("Optional interface name."), "hideLocalDashboardIps": map[string]any{"type": "boolean"}}), "interface:write"},
+		{"get_auth_providers", "Read the website OIDC provider configuration without its client secret.", object(map[string]any{}), "auth:read"},
+		{"update_auth_providers", "Replace the website OIDC provider configuration and stage the change. An empty client secret preserves the existing secret.", object(map[string]any{"oidc": map[string]any{"type": "object"}}), "auth:write"},
+		{"get_admin_authentication", "Read CaddyMGM administrator authentication settings without secrets.", object(map[string]any{}), "admin:read"},
+		{"update_admin_authentication", "Update administrator username, password or OIDC settings. Environment-managed credentials cannot be changed.", object(map[string]any{"username": stringField("Optional administrator username."), "password": stringField("Optional new administrator password."), "oidc": map[string]any{"type": "object"}}), "admin:write"},
+		{"list_mcp_tokens", "List MCP token metadata without token secrets or hashes.", object(map[string]any{}), "tokens:read"},
+		{"create_mcp_token", "Create a token with a subset of your own permissions. The secret is returned once.", object(map[string]any{"name": stringField("Token name."), "scopes": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}}), "tokens:write"},
+		{"update_mcp_token", "Replace another token's name and permissions without rotating its secret; permissions are limited to your own.", object(map[string]any{"id": stringField("Token ID."), "name": stringField("Token name."), "scopes": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}}), "tokens:write"},
+		{"revoke_mcp_token", "Revoke another token whose permissions are a subset of your own.", object(map[string]any{"id": stringField("Token ID.")}), "tokens:write"},
 		{"get_component_versions", "Read current CaddyMGM component versions.", object(map[string]any{}), "reports:read"},
 		{"get_pending_changes", "Read all changes that still need applying to Caddy.", object(map[string]any{}), "reports:read"},
+		{"apply_pending_changes", "Apply all pending Caddy changes. This can affect all managed hosts and remove artifacts of deleted hosts.", object(map[string]any{}), "config:apply"},
 		{"get_security_report", "Create a security report from retained access logs, including request and protection-block trends.", object(map[string]any{"period": map[string]any{"type": "string", "enum": []string{"1h", "6h", "1d", "7d", "30d"}, "description": "Report period; defaults to 1d."}, "siteId": stringField("Optional web host ID."), "eventLimit": map[string]any{"type": "integer", "minimum": 0, "maximum": 100, "description": "Maximum managed protection events; defaults to 20."}}), "reports:read"},
 		{"get_geo_access_report", "Create a geographic access report with the most active source IPs and locations from retained logs.", object(map[string]any{"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 200, "description": "Maximum locations and source IPs; defaults to 25."}}), "reports:read"},
 		{"get_mcp_usage_report", "Read MCP request totals, success/failure counts, response bytes, and recent tool usage.", object(map[string]any{}), "reports:read"},
 	}
 	result := make([]mcpTool, 0, len(tools))
+	required := map[string][]string{
+		"get_web_host": {"id"}, "create_web_host": {"site"}, "update_web_host": {"id", "site"},
+		"set_web_host_enabled": {"id", "enabled"}, "delete_web_host": {"id"},
+		"update_global_web_protection": {"webProtection"}, "update_manual_ip_lists": {"manualIpLists"},
+		"replace_external_blocklists": {"externalBlocklists"}, "replace_acme_authorities": {"authorities"},
+		"renew_certificate": {"id"}, "upload_root_ca": {"filename", "certificate"}, "get_access_logs": {"siteId"},
+		"update_log_settings": {"logRetention"}, "update_client_ip_settings": {"clientIp"}, "update_web_interface": {"webInterface"}, "update_auth_providers": {"oidc"},
+		"create_mcp_token": {"name", "scopes"}, "update_mcp_token": {"id", "name", "scopes"}, "revoke_mcp_token": {"id"},
+	}
 	for _, tool := range tools {
 		if mcpScopeAllowed(token, tool.Scope) {
+			if fields := required[tool.Name]; len(fields) > 0 {
+				tool.InputSchema["required"] = fields
+			}
+			if tool.Name == "replace_external_blocklists" {
+				properties := tool.InputSchema["properties"].(map[string]any)
+				properties["externalBlocklists"] = map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": map[string]any{"name": stringField("Unique feed name."), "url": stringField("HTTPS feed URL.")}, "required": []string{"name", "url"}}}
+			}
 			result = append(result, tool)
 		}
 	}
@@ -362,6 +400,11 @@ func (a *App) callMCPTool(r *http.Request, token MCPToken, name string, argument
 		settings := a.publicSettingsLocked()
 		a.mu.Unlock()
 		return mcpTextResult(map[string]any{"webProtection": settings.WebProtection, "manualIpLists": settings.ManualIPLists, "externalBlocklists": settings.ExternalBlocklists, "externalBlockedIpCount": settings.ExternalBlockedIPCount}), nil
+	case "get_external_blocklist_stats":
+		if err := mcpRequire(token, "protection:read"); err != nil {
+			return nil, err
+		}
+		return mcpInvokeHandler(r, http.MethodGet, "/api/external-blocklist-stats", nil, a.handleExternalBlocklistStats)
 	case "update_global_web_protection":
 		if err := mcpRequire(token, "protection:write"); err != nil {
 			return nil, err
@@ -405,6 +448,37 @@ func (a *App) callMCPTool(r *http.Request, token MCPToken, name string, argument
 			next.WebProtection.AllowedIPs = manualIPListEntries(lists, "allow")
 			return nil
 		})
+	case "replace_external_blocklists", "refresh_external_blocklists":
+		if err := mcpRequire(token, "protection:write"); err != nil {
+			return nil, err
+		}
+		var payload struct {
+			Lists ExternalBlocklists `json:"externalBlocklists"`
+		}
+		if name == "replace_external_blocklists" {
+			if _, ok := arguments["externalBlocklists"].([]any); !ok {
+				return nil, errors.New("externalBlocklists must be an array")
+			}
+			if err := mcpDecodeArguments(arguments, &payload); err != nil {
+				return nil, err
+			}
+		}
+		return a.mcpUpdateSettings(func(next *Settings) error {
+			feeds := next.ExternalBlocklists
+			if name == "replace_external_blocklists" {
+				feeds = payload.Lists
+			}
+			feeds, err := normalizeExternalBlocklists(r.Context(), feeds)
+			if err != nil {
+				return err
+			}
+			feeds, entries, err := a.prepareExternalBlocklists(r.Context(), feeds, next.ExternalBlocklists, name == "refresh_external_blocklists", "")
+			if err != nil {
+				return err
+			}
+			next.ExternalBlocklists, next.ExternalBlockedIPs, next.ExternalBlockedIPCount = feeds, entries, len(entries)
+			return nil
+		})
 	case "list_certificates":
 		if err := mcpRequire(token, "certificates:read"); err != nil {
 			return nil, err
@@ -436,11 +510,80 @@ func (a *App) callMCPTool(r *http.Request, token MCPToken, name string, argument
 			next.ACMEIssuers = issuers
 			return validateWebInterface(next.WebInterface, issuers)
 		})
+	case "renew_certificate":
+		if err := mcpRequire(token, "certificates:renew"); err != nil {
+			return nil, err
+		}
+		id, err := mcpRequiredID(arguments)
+		if err != nil {
+			return nil, err
+		}
+		if strings.ContainsAny(id, "/\\?#%") {
+			return nil, errors.New("invalid web host ID")
+		}
+		return mcpInvokeHandler(r, http.MethodPost, "/api/certificates/renew/"+id, nil, a.handleRenewCertificate)
+	case "upload_root_ca":
+		if err := mcpRequire(token, "certificates:upload"); err != nil {
+			return nil, err
+		}
+		filename, _ := arguments["filename"].(string)
+		certificate, _ := arguments["certificate"].(string)
+		if strings.TrimSpace(filename) == "" || len(certificate) == 0 || len(certificate) > rootCAUploadLimit {
+			return nil, errors.New("valid filename and certificate are required")
+		}
+		content, err := normalizeCertificateBundle([]byte(certificate))
+		if err != nil {
+			return nil, err
+		}
+		if err := os.MkdirAll(a.caCertDir, 0o750); err != nil {
+			return nil, err
+		}
+		filename = rootCAFilename(filename)
+		file, err := os.OpenFile(filepath.Join(a.caCertDir, filename), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o640)
+		if err != nil {
+			return nil, err
+		}
+		_, writeErr := file.Write(content)
+		closeErr := file.Close()
+		if writeErr != nil {
+			_ = os.Remove(filepath.Join(a.caCertDir, filename))
+			return nil, writeErr
+		}
+		if closeErr != nil {
+			_ = os.Remove(filepath.Join(a.caCertDir, filename))
+			return nil, closeErr
+		}
+		return mcpTextResult(map[string]string{"rootCaFile": "/ca-certificates/" + filename}), nil
 	case "get_access_logs":
 		if err := mcpRequire(token, "logs:read"); err != nil {
 			return nil, err
 		}
 		return a.mcpAccessLogs(arguments)
+	case "get_caddy_service_logs", "get_oidc_events":
+		scope := "logs:service"
+		if name == "get_oidc_events" {
+			scope = "logs:oidc"
+		}
+		if err := mcpRequire(token, scope); err != nil {
+			return nil, err
+		}
+		limit, err := mcpReportLimit(arguments, "limit", 50, 200, false)
+		if err != nil {
+			return nil, err
+		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		var entries []LogEntry
+		if name == "get_oidc_events" {
+			entries = a.readOIDCAuditLogsLocked()
+		} else {
+			entries = a.readServiceLogsLocked()
+		}
+		sort.SliceStable(entries, func(i, j int) bool { return entries[i].Time > entries[j].Time })
+		if len(entries) > limit {
+			entries = entries[:limit]
+		}
+		return mcpTextResult(map[string]any{"logs": entries}), nil
 	case "get_settings":
 		if err := mcpRequire(token, "settings:read"); err != nil {
 			return nil, err
@@ -477,6 +620,148 @@ func (a *App) callMCPTool(r *http.Request, token MCPToken, name string, argument
 			return nil, err
 		}
 		return a.mcpUpdateSettings(func(next *Settings) error { next.ClientIP = payload.ClientIP; return nil })
+	case "update_web_interface":
+		if err := mcpRequire(token, "interface:write"); err != nil {
+			return nil, err
+		}
+		value, ok := arguments["webInterface"].(map[string]any)
+		if !ok {
+			return nil, errors.New("webInterface must be an object")
+		}
+		if _, ok := value["tlsEnabled"].(bool); !ok {
+			return nil, errors.New("webInterface.tlsEnabled must be explicitly set")
+		}
+		var payload struct {
+			WebInterface WebInterface `json:"webInterface"`
+		}
+		if err := mcpDecodeArguments(arguments, &payload); err != nil {
+			return nil, err
+		}
+		return a.mcpUpdateSettings(func(next *Settings) error {
+			normalizeWebInterface(&payload.WebInterface, a.caddyMode)
+			if err := validateWebInterface(payload.WebInterface, next.ACMEIssuers); err != nil {
+				return err
+			}
+			next.WebInterface = payload.WebInterface
+			return nil
+		})
+	case "update_interface_preferences":
+		if err := mcpRequire(token, "interface:write"); err != nil {
+			return nil, err
+		}
+		var payload struct {
+			AppName               *string `json:"appName"`
+			HideLocalDashboardIPs *bool   `json:"hideLocalDashboardIps"`
+		}
+		if err := mcpDecodeArguments(arguments, &payload); err != nil {
+			return nil, err
+		}
+		if payload.AppName == nil && payload.HideLocalDashboardIPs == nil {
+			return nil, errors.New("at least one interface preference is required")
+		}
+		return a.mcpUpdateSettingsOnly(func(next *Settings) error {
+			if payload.AppName != nil {
+				if strings.TrimSpace(*payload.AppName) == "" {
+					return errors.New("appName cannot be empty")
+				}
+				next.AppName = strings.TrimSpace(*payload.AppName)
+			}
+			if payload.HideLocalDashboardIPs != nil {
+				next.HideLocalDashboardIPs = *payload.HideLocalDashboardIPs
+			}
+			return nil
+		})
+	case "get_auth_providers":
+		if err := mcpRequire(token, "auth:read"); err != nil {
+			return nil, err
+		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return mcpTextResult(a.publicAuthProvidersLocked()), nil
+	case "update_auth_providers":
+		if err := mcpRequire(token, "auth:write"); err != nil {
+			return nil, err
+		}
+		oidc, ok := arguments["oidc"].(map[string]any)
+		if !ok {
+			return nil, errors.New("oidc must be an object")
+		}
+		if _, ok := oidc["enabled"].(bool); !ok {
+			return nil, errors.New("oidc.enabled must be explicitly set")
+		}
+		return mcpInvokeHandler(r, http.MethodPut, "/api/auth-providers", arguments, a.handleUpdateAuthProviders)
+	case "get_admin_authentication":
+		if err := mcpRequire(token, "admin:read"); err != nil {
+			return nil, err
+		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		settings := a.publicSettingsLocked()
+		return mcpTextResult(map[string]any{"username": settings.Username, "authEnabled": settings.AuthEnabled, "localAuthEnabled": settings.LocalAuthEnabled, "oidcAuthEnabled": settings.OIDCAuthEnabled, "oidc": settings.OIDC}), nil
+	case "update_admin_authentication":
+		if err := mcpRequire(token, "admin:write"); err != nil {
+			return nil, err
+		}
+		if raw, exists := arguments["oidc"]; exists {
+			oidc, ok := raw.(map[string]any)
+			if !ok {
+				return nil, errors.New("oidc must be an object")
+			}
+			if _, ok := oidc["enabled"].(bool); !ok {
+				return nil, errors.New("oidc.enabled must be explicitly set")
+			}
+		}
+		var payload struct {
+			Username *string       `json:"username"`
+			Password *string       `json:"password"`
+			OIDC     *OIDCSettings `json:"oidc"`
+		}
+		if err := mcpDecodeArguments(arguments, &payload); err != nil {
+			return nil, err
+		}
+		if payload.Username == nil && payload.Password == nil && payload.OIDC == nil {
+			return nil, errors.New("at least one authentication setting is required")
+		}
+		return a.mcpUpdateSettingsOnly(func(next *Settings) error {
+			if payload.Username != nil {
+				if strings.TrimSpace(os.Getenv("CADDYMGM_ADMIN_USER")) != "" {
+					return errors.New("administrator username is managed by environment")
+				}
+				if strings.TrimSpace(*payload.Username) == "" {
+					return errors.New("username is required")
+				}
+				next.Username = strings.TrimSpace(*payload.Username)
+			}
+			if payload.Password != nil {
+				if strings.TrimSpace(os.Getenv("CADDYMGM_ADMIN_PASSWORD")) != "" {
+					return errors.New("administrator password is managed by environment")
+				}
+				if strings.TrimSpace(*payload.Password) == "" || len(*payload.Password) > 72 {
+					return errors.New("password must be between 1 and 72 bytes")
+				}
+				next.PasswordHash = hashPassword(*payload.Password)
+			}
+			if payload.OIDC != nil {
+				next.OIDC = normalizeOIDCSettings(*payload.OIDC, next.OIDC)
+				if err := validateOIDCSettings(next.OIDC); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	case "list_mcp_tokens":
+		if err := mcpRequire(token, "tokens:read"); err != nil {
+			return nil, err
+		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		tokens := a.publicSettingsLocked().MCPTokens
+		return mcpTextResult(map[string]any{"tokens": tokens}), nil
+	case "create_mcp_token", "update_mcp_token", "revoke_mcp_token":
+		if err := mcpRequire(token, "tokens:write"); err != nil {
+			return nil, err
+		}
+		return a.mcpManageToken(token, name, arguments)
 	case "get_component_versions":
 		if err := mcpRequire(token, "reports:read"); err != nil {
 			return nil, err
@@ -493,6 +778,16 @@ func (a *App) callMCPTool(r *http.Request, token MCPToken, name string, argument
 			return nil, err
 		}
 		return mcpTextResult(map[string]any{"pending": len(changes) > 0, "changes": changes}), nil
+	case "apply_pending_changes":
+		if err := mcpRequire(token, "config:apply"); err != nil {
+			return nil, err
+		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if err := a.applyPendingConfigLocked(); err != nil {
+			return nil, fmt.Errorf("failed to apply pending changes: %w", err)
+		}
+		return mcpTextResult(map[string]any{"pending": a.hasPendingConfigLocked()}), nil
 	case "get_security_report":
 		if err := mcpRequire(token, "reports:read"); err != nil {
 			return nil, err
@@ -534,6 +829,108 @@ func (a *App) mcpSecurityReport(arguments map[string]any) (any, error) {
 		"generatedAt":      time.Now().UTC().Format(time.RFC3339),
 		"securityOverview": overview,
 	}), nil
+}
+
+// mcpInvokeHandler reuses the same validation and transaction paths as the UI.
+func mcpInvokeHandler(parent *http.Request, method, path string, payload any, handler http.HandlerFunc) (any, error) {
+	var body []byte
+	var err error
+	if payload != nil {
+		body, err = json.Marshal(payload)
+		if err != nil {
+			return nil, err
+		}
+	}
+	req, err := http.NewRequestWithContext(parent.Context(), method, path, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	rec := httptest.NewRecorder()
+	handler(rec, req)
+	if rec.Code < 200 || rec.Code >= 300 {
+		var response struct {
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &response)
+		if response.Error == "" {
+			response.Error = http.StatusText(rec.Code)
+		}
+		return nil, fmt.Errorf("operation failed (%d): %s", rec.Code, response.Error)
+	}
+	var response any
+	if rec.Body.Len() > 0 {
+		if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+			return nil, err
+		}
+	}
+	return mcpTextResult(response), nil
+}
+
+func (a *App) mcpManageToken(caller MCPToken, operation string, arguments map[string]any) (any, error) {
+	var payload struct {
+		ID     string   `json:"id"`
+		Name   string   `json:"name"`
+		Scopes []string `json:"scopes"`
+	}
+	if err := mcpDecodeArguments(arguments, &payload); err != nil {
+		return nil, err
+	}
+	if operation != "create_mcp_token" && (strings.TrimSpace(payload.ID) == "" || payload.ID == caller.ID) {
+		return nil, errors.New("a different token ID is required")
+	}
+	if operation != "revoke_mcp_token" {
+		payload.Name = strings.TrimSpace(payload.Name)
+		if payload.Name == "" || len(payload.Name) > 80 {
+			return nil, errors.New("token name must be between 1 and 80 characters")
+		}
+		var err error
+		payload.Scopes, err = normalizeMCPScopes(payload.Scopes)
+		if err != nil {
+			return nil, err
+		}
+		for _, scope := range payload.Scopes {
+			if !mcpScopeAllowed(caller, scope) {
+				return nil, fmt.Errorf("cannot delegate permission %s", scope)
+			}
+		}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	previous := append([]MCPToken(nil), a.settings.MCPTokens...)
+	if operation == "create_mcp_token" {
+		secret := secureRandomHex(32)
+		hash := sha256.Sum256([]byte(secret))
+		created := MCPToken{ID: newID(), Name: payload.Name, TokenHash: fmt.Sprintf("%x", hash), Scopes: payload.Scopes, CreatedAt: time.Now().UTC().Format(time.RFC3339)}
+		a.settings.MCPTokens = append(a.settings.MCPTokens, created)
+		if err := a.saveSettingsLocked(); err != nil {
+			a.settings.MCPTokens = previous
+			return nil, err
+		}
+		created.TokenHash = ""
+		return mcpTextResult(map[string]any{"token": secret, "metadata": created}), nil
+	}
+	for index, target := range a.settings.MCPTokens {
+		if target.ID != payload.ID {
+			continue
+		}
+		for _, scope := range target.Scopes {
+			if !mcpScopeAllowed(caller, scope) {
+				return nil, fmt.Errorf("cannot manage token with permission %s", scope)
+			}
+		}
+		if operation == "revoke_mcp_token" {
+			a.settings.MCPTokens = append(a.settings.MCPTokens[:index], a.settings.MCPTokens[index+1:]...)
+		} else {
+			a.settings.MCPTokens[index].Name = payload.Name
+			a.settings.MCPTokens[index].Scopes = payload.Scopes
+		}
+		if err := a.saveSettingsLocked(); err != nil {
+			a.settings.MCPTokens = previous
+			return nil, err
+		}
+		return mcpTextResult(map[string]any{"id": payload.ID, "updated": operation == "update_mcp_token", "revoked": operation == "revoke_mcp_token"}), nil
+	}
+	return nil, errors.New("token not found")
 }
 
 func (a *App) mcpGeoAccessReport(arguments map[string]any) (any, error) {

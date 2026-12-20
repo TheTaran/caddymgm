@@ -829,9 +829,17 @@
                   <label><span>Web Hosts</span><input type="checkbox" value="hosts:read" checked /><small>Read</small><input type="checkbox" value="hosts:write" /><small>Write</small></label>
                   <label><span>Web Protection</span><input type="checkbox" value="protection:read" checked /><small>Read</small><input type="checkbox" value="protection:write" /><small>Write</small></label>
                   <label><span>Certificates</span><input type="checkbox" value="certificates:read" checked /><small>Read</small><input type="checkbox" value="certificates:write" /><small>Write</small></label>
+                  <label><span>Certificate actions</span><input type="checkbox" value="certificates:renew" /><small>Renew</small><input type="checkbox" value="certificates:upload" /><small>Upload</small></label>
                   <label><span>Settings</span><input type="checkbox" value="settings:read" checked /><small>Read</small><input type="checkbox" value="settings:write" /><small>Write</small></label>
                   <label><span>Logs</span><input type="checkbox" value="logs:read" checked /><small>Read</small></label>
+                  <label><span>Service logs</span><input type="checkbox" value="logs:service" /><small>Read</small></label>
+                  <label><span>OIDC events</span><input type="checkbox" value="logs:oidc" /><small>Read</small></label>
                   <label><span>Reports</span><input type="checkbox" value="reports:read" checked /><small>Read</small></label>
+                  <label><span>Apply changes</span><input type="checkbox" value="config:apply" /><small>Apply</small></label>
+                  <label><span>Authentication</span><input type="checkbox" value="auth:read" /><small>Read</small><input type="checkbox" value="auth:write" /><small>Write</small></label>
+                  <label><span>MCP tokens</span><input type="checkbox" value="tokens:read" /><small>Read</small><input type="checkbox" value="tokens:write" /><small>Write</small></label>
+                  <label><span>Admin login</span><input type="checkbox" value="admin:read" /><small>Read</small><input type="checkbox" value="admin:write" /><small>Write</small></label>
+                  <label><span>Web interface</span><input type="checkbox" value="interface:write" /><small>Write</small></label>
                 </div>
               </fieldset>
               <div class="form-actions"><button id="settings-mcp-generate" type="button" class="secondary">Generate token</button><button id="settings-mcp-disable" type="button" class="secondary">Disable all MCP tokens</button></div>
@@ -881,9 +889,17 @@
             <label><span>Web Hosts</span><input type="checkbox" value="hosts:read" /><small>Read</small><input type="checkbox" value="hosts:write" /><small>Write</small></label>
             <label><span>Web Protection</span><input type="checkbox" value="protection:read" /><small>Read</small><input type="checkbox" value="protection:write" /><small>Write</small></label>
             <label><span>Certificates</span><input type="checkbox" value="certificates:read" /><small>Read</small><input type="checkbox" value="certificates:write" /><small>Write</small></label>
+            <label><span>Certificate actions</span><input type="checkbox" value="certificates:renew" /><small>Renew</small><input type="checkbox" value="certificates:upload" /><small>Upload</small></label>
             <label><span>Settings</span><input type="checkbox" value="settings:read" /><small>Read</small><input type="checkbox" value="settings:write" /><small>Write</small></label>
             <label><span>Logs</span><input type="checkbox" value="logs:read" /><small>Read</small></label>
+            <label><span>Service logs</span><input type="checkbox" value="logs:service" /><small>Read</small></label>
+            <label><span>OIDC events</span><input type="checkbox" value="logs:oidc" /><small>Read</small></label>
             <label><span>Reports</span><input type="checkbox" value="reports:read" /><small>Read</small></label>
+            <label><span>Apply changes</span><input type="checkbox" value="config:apply" /><small>Apply</small></label>
+            <label><span>Authentication</span><input type="checkbox" value="auth:read" /><small>Read</small><input type="checkbox" value="auth:write" /><small>Write</small></label>
+            <label><span>MCP tokens</span><input type="checkbox" value="tokens:read" /><small>Read</small><input type="checkbox" value="tokens:write" /><small>Write</small></label>
+            <label><span>Admin login</span><input type="checkbox" value="admin:read" /><small>Read</small><input type="checkbox" value="admin:write" /><small>Write</small></label>
+            <label><span>Web interface</span><input type="checkbox" value="interface:write" /><small>Write</small></label>
           </div>
         </fieldset>
         <div class="form-actions"><button type="submit">Save access</button><button id="mcp-token-edit-cancel" class="secondary" type="button">Cancel</button></div>

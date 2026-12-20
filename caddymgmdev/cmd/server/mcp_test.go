@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -129,5 +130,146 @@ func TestMCPWriteToolRequiresWriteScope(t *testing.T) {
 	_, err := app.callMCPTool(httptest.NewRequest(http.MethodPost, "/mcp", nil), MCPToken{Scopes: []string{"hosts:read"}}, "delete_web_host", map[string]any{"id": "example"})
 	if err == nil || !strings.Contains(err.Error(), "hosts:write") {
 		t.Fatalf("error = %v, want missing hosts:write", err)
+	}
+}
+
+func TestMCPAdditionalToolsRequireTheirScopes(t *testing.T) {
+	app := &App{}
+	req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+	for name, scope := range map[string]string{
+		"apply_pending_changes":        "config:apply",
+		"replace_external_blocklists":  "protection:write",
+		"refresh_external_blocklists":  "protection:write",
+		"get_caddy_service_logs":       "logs:service",
+		"get_oidc_events":              "logs:oidc",
+		"renew_certificate":            "certificates:renew",
+		"upload_root_ca":               "certificates:upload",
+		"get_auth_providers":           "auth:read",
+		"update_auth_providers":        "auth:write",
+		"list_mcp_tokens":              "tokens:read",
+		"create_mcp_token":             "tokens:write",
+		"update_mcp_token":             "tokens:write",
+		"revoke_mcp_token":             "tokens:write",
+		"get_admin_authentication":     "admin:read",
+		"update_admin_authentication":  "admin:write",
+		"update_web_interface":         "interface:write",
+		"update_interface_preferences": "interface:write",
+	} {
+		_, err := app.callMCPTool(req, MCPToken{Scopes: []string{"reports:read"}}, name, map[string]any{})
+		if err == nil || !strings.Contains(err.Error(), scope) {
+			t.Errorf("%s: got %v; want missing %s", name, err, scope)
+		}
+	}
+}
+
+func TestMCPAdditionalScopesAreNotImplicit(t *testing.T) {
+	token := MCPToken{Scopes: []string{"certificates:write", "logs:read", "settings:write"}}
+	for _, tool := range mcpToolsForToken(token) {
+		switch tool.Name {
+		case "renew_certificate", "upload_root_ca", "get_caddy_service_logs", "get_oidc_events", "apply_pending_changes", "update_admin_authentication", "create_mcp_token":
+			t.Errorf("new privileged tool %q was granted implicitly", tool.Name)
+		}
+	}
+}
+
+func TestMCPRenewCertificateRejectsURLMetacharacters(t *testing.T) {
+	app := &App{}
+	req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+	for _, id := range []string{"example.test?other", "example.test#other", "example.test%2fother", "example.test/other"} {
+		_, err := app.callMCPTool(req, MCPToken{Scopes: []string{"certificates:renew"}}, "renew_certificate", map[string]any{"id": id})
+		if err == nil || !strings.Contains(err.Error(), "invalid web host ID") {
+			t.Errorf("id %q: got %v", id, err)
+		}
+	}
+}
+
+func TestMCPRejectsAmbiguousReplacementInputs(t *testing.T) {
+	app := &App{}
+	req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+	for _, tc := range []struct {
+		tool, scope string
+		args        map[string]any
+	}{
+		{"replace_external_blocklists", "protection:write", map[string]any{"externalBlocklists": nil}},
+		{"update_auth_providers", "auth:write", map[string]any{"oidc": nil}},
+		{"update_auth_providers", "auth:write", map[string]any{"oidc": map[string]any{}}},
+		{"update_admin_authentication", "admin:write", map[string]any{"oidc": map[string]any{}}},
+	} {
+		if _, err := app.callMCPTool(req, MCPToken{Scopes: []string{tc.scope}}, tc.tool, tc.args); err == nil {
+			t.Errorf("%s accepted ambiguous input", tc.tool)
+		}
+	}
+}
+
+func TestMCPApplyStagesUntilExplicitApply(t *testing.T) {
+	loads := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { loads++; w.WriteHeader(http.StatusOK) }))
+	defer server.Close()
+	configPath := filepath.Join(t.TempDir(), "Caddyfile")
+	if err := os.WriteFile(configPath, []byte("# active\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{configPath: configPath, caddyMode: "api", caddyAPIURL: server.URL, httpClient: server.Client(), webPort: "8080"}
+	site := Site{ID: "pending.example.test", Address: "pending.example.test", Mode: "proxy", Upstream: "http://app:3000", TLSMode: "off", Enabled: true}
+	if err := app.stageCaddyConfigLocked("", []Site{site}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if loads != 0 {
+		t.Fatal("staging reloaded Caddy")
+	}
+	_, err := app.callMCPTool(httptest.NewRequest(http.MethodPost, "/mcp", nil), MCPToken{Scopes: []string{"config:apply"}}, "apply_pending_changes", map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loads != 1 || app.hasPendingConfigLocked() {
+		t.Fatalf("loads=%d pending=%t", loads, app.hasPendingConfigLocked())
+	}
+}
+
+func TestMCPAdminAuthenticationDoesNotExposeSecretsAndRespectsEnvironment(t *testing.T) {
+	t.Setenv("CADDYMGM_ADMIN_USER", "managed")
+	app := &App{settingsPath: filepath.Join(t.TempDir(), "settings.json"), settings: Settings{Username: "stored", PasswordHash: "secret-hash", OIDC: OIDCSettings{ClientSecret: "secret-value"}}}
+	req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+	result, err := app.callMCPTool(req, MCPToken{Scopes: []string{"admin:read"}}, "get_admin_authentication", map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, _ := json.Marshal(result)
+	if strings.Contains(string(encoded), "secret-value") || strings.Contains(string(encoded), "secret-hash") {
+		t.Fatal("authentication response disclosed secrets")
+	}
+	_, err = app.callMCPTool(req, MCPToken{Scopes: []string{"admin:write"}}, "update_admin_authentication", map[string]any{"username": "new-admin"})
+	if err == nil || !strings.Contains(err.Error(), "managed by environment") {
+		t.Fatalf("error = %v", err)
+	}
+	if app.settings.Username != "stored" {
+		t.Fatal("environment-managed username was changed")
+	}
+}
+
+func TestMCPTokenManagementCannotEscalateOrChangeOwnToken(t *testing.T) {
+	app := &App{settingsPath: filepath.Join(t.TempDir(), "settings.json")}
+	caller := MCPToken{ID: "caller", Scopes: []string{"tokens:write", "hosts:read"}}
+	app.settings.MCPTokens = []MCPToken{caller, {ID: "privileged", Scopes: []string{"hosts:write"}}}
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"create_mcp_token", map[string]any{"name": "escalation", "scopes": []string{"hosts:write"}}},
+		{"update_mcp_token", map[string]any{"id": "caller", "name": "self", "scopes": []string{"hosts:read"}}},
+		{"revoke_mcp_token", map[string]any{"id": "privileged"}},
+	} {
+		if _, err := app.mcpManageToken(caller, tc.name, tc.args); err == nil {
+			t.Errorf("%s accepted forbidden operation", tc.name)
+		}
+	}
+	if len(app.settings.MCPTokens) != 2 {
+		t.Fatal("forbidden action changed tokens")
+	}
+	if _, err := app.mcpManageToken(caller, "create_mcp_token", map[string]any{"name": "reader", "scopes": []string{"hosts:read"}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(app.settings.MCPTokens) != 3 || app.settings.MCPTokens[2].TokenHash == "" {
+		t.Fatal("delegated token not saved")
 	}
 }

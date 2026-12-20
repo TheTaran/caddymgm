@@ -1381,9 +1381,18 @@ function formatMCPScope(scope) {
     settings: "Settings",
     logs: "Logs",
     reports: "Reports",
+    config: "Configuration",
+    auth: "Authentication",
+    tokens: "MCP tokens",
+    admin: "Admin login",
+    interface: "Web interface",
   };
   const [area, access] = String(scope).split(":");
-  return `${labels[area] || area} · ${access === "write" ? "Write" : "Read"}`;
+  if (scope === "logs:service") return "Service logs · Read";
+  if (scope === "logs:oidc") return "OIDC events · Read";
+  if (scope === "certificates:renew") return "Certificates · Renew";
+  if (scope === "certificates:upload") return "Certificates · Upload";
+  return `${labels[area] || area} · ${access === "write" ? "Write" : access === "apply" ? "Apply" : "Read"}`;
 }
 
 function formatMCPDate(value) {

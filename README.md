@@ -24,7 +24,7 @@ Caddy can run separately and can be updated independently from CaddyMGM.
 
 ## AI Development Transparency
 
-CaddyMGM is developed with the assistance of **OpenAI Codex**, an AI coding agent, under the direction of the project maintainer.
+**CaddyMGM was developed with the assistance of [OpenAI Codex](https://openai.com/codex/).**
 
 ## Current Capabilities
 

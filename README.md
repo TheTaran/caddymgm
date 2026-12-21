@@ -22,6 +22,10 @@ CaddyMGM gives you a web UI to:
 The Caddy configuration stays outside the container.
 Caddy can run separately and can be updated independently from CaddyMGM.
 
+## AI Development Transparency
+
+CaddyMGM is developed with the assistance of **OpenAI Codex**, an AI coding agent, under the direction of the project maintainer.
+
 ## Current Capabilities
 
 ### Web hosts and certificates

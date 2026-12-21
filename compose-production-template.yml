@@ -31,7 +31,7 @@ services:
         condition: service_healthy
 
   caddy:
-    image: ghcr.io/thetaran/caddymgm-caddy:${CADDY_GEOIP_IMAGE_TAG:-1.8.3}
+    image: ghcr.io/thetaran/caddymgm-caddy:${CADDY_GEOIP_IMAGE_TAG:-1.9.0}
     container_name: caddy
     profiles:
       - docker-caddy

@@ -29,12 +29,11 @@ func demoGeoMapResponse() geoMapResponse {
 }
 
 func demoSecurityOverview(now time.Time, spec securityTrendSpec, includeAllEvents bool) securityOverview {
-	bucketStart := now.Add(-spec.window).Truncate(spec.bucketDuration)
-	bucketCount := int(now.Sub(bucketStart)/spec.bucketDuration) + 1
+	_, trends := securityTrendBuckets(now, spec)
 	overview := securityOverview{
 		TrendInterval: spec.intervalLabel,
 		RuleCounts:    securityOverviewRuleCounts{SelectedCountries: 3, ManualBlockedIPs: 4, AllowedIPs: 6, ExternalBlockedIPs: 38_520},
-		Trends:        make([]securityTrendPoint, bucketCount),
+		Trends:        trends,
 		TopIPs: []securityTopIP{
 			{Address: "203.0.113.24", Country: "Switzerland", Count: 47},
 			{Address: "198.51.100.42", Country: "United States", Count: 35},
@@ -44,16 +43,14 @@ func demoSecurityOverview(now time.Time, spec securityTrendSpec, includeAllEvent
 		},
 	}
 	for index := range overview.Trends {
-		start := bucketStart.Add(time.Duration(index) * spec.bucketDuration)
 		requests := 12 + (index*11)%31
 		blocks := (index*3 + 1) % 5
 		if index%7 == 3 {
 			requests += 38
 			blocks += 11
 		}
-		overview.Trends[index] = securityTrendPoint{
-			Label: start.Format(spec.labelFormat), Start: start.Format(time.RFC3339), End: start.Add(spec.bucketDuration).Format(time.RFC3339), Requests: requests, Blocks: blocks,
-		}
+		overview.Trends[index].Requests = requests
+		overview.Trends[index].Blocks = blocks
 		overview.Requests += requests
 		overview.ManagedBlocks += blocks
 	}

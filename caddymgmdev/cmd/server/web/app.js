@@ -821,9 +821,9 @@ function renderSecurityStatistics(data) {
   els.statistics5xx.textContent = format(data.serverErrors);
   const periodLabel = els.securityStatisticsPeriod.options[els.securityStatisticsPeriod.selectedIndex]?.text || "24 hours";
   els.securityStatisticsSummary.textContent = `${format(data.requests)} retained requests - ${periodLabel}`;
-  const intervalLabel = data.trendInterval ? `${data.trendInterval} buckets` : "Retained access logs";
+  const intervalLabel = data.trendInterval ? `${data.trendInterval} per bar` : "Retained access logs";
   els.statisticsRequestTrendMeta.textContent = intervalLabel;
-  els.statisticsBlockTrendMeta.textContent = data.trendInterval ? `${data.trendInterval} managed blocks` : "Managed blocks";
+  els.statisticsBlockTrendMeta.textContent = intervalLabel;
   renderSecurityTrend(els.statisticsRequestTrend, data.trends || [], "requests", "Requests", "request-trend");
   renderSecurityTrend(els.statisticsBlockTrend, data.trends || [], "blocks", "Blocks", "block-trend");
   const topIPs = data.topIPs || [];
@@ -835,61 +835,110 @@ function renderSecurityStatistics(data) {
 
 function renderSecurityTrend(container, points, key, label, className) {
   container.innerHTML = "";
-  const values = points.map((point) => Number(point[key] || 0));
-  const max = Math.max(1, ...values);
-  if (!points.length || !values.some(Boolean)) {
-    container.innerHTML = `<p class="muted">No ${label.toLowerCase()} in this period.</p>`;
+  if (!points.length) {
+    container.innerHTML = '<p class="muted">No trend data available for this period.</p>';
     return;
   }
-  const width = 720, height = 190, padding = 18;
-  const step = points.length > 1 ? (width - padding * 2) / (points.length - 1) : 0;
-  const coordinates = values.map((value, index) => `${padding + index * step},${height - padding - (value / max) * (height - padding * 2)}`);
+  const values = points.map((point) => {
+    const value = Number(point[key]);
+    return Number.isFinite(value) ? Math.max(0, value) : 0;
+  });
+  const peak = Math.max(0, ...values);
+  const rawStep = Math.max(1, peak / 4);
+  const magnitude = 10 ** Math.floor(Math.log10(rawStep));
+  const normalized = rawStep / magnitude;
+  const tickStep = Math.ceil((normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 5 ? 5 : 10) * magnitude);
+  const scaleMax = Math.max(tickStep, Math.ceil(peak / tickStep) * tickStep);
+  const tickCount = scaleMax / tickStep;
+  const width = 720, height = 180, slot = width / points.length;
+  const barWidth = Math.min(36, slot * .68);
+  const axis = document.createElement("div");
+  axis.className = "security-trend-axis";
+  axis.setAttribute("aria-hidden", "true");
+  axis.innerHTML = Array.from({ length: tickCount + 1 }, (_, index) => `<span>${((tickCount - index) * tickStep).toLocaleString()}</span>`).join("");
+  const plot = document.createElement("div");
+  plot.className = "security-trend-plot";
+  plot.tabIndex = 0;
+  plot.setAttribute("role", "group");
+  plot.setAttribute("aria-label", `${label} per interval. Use the left and right arrow keys to inspect values.`);
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
   svg.setAttribute("preserveAspectRatio", "none");
-  svg.setAttribute("role", "img");
-  svg.setAttribute("aria-label", `${label} trend chart`);
-  const dots = points.map((point, index) => {
-    const date = point.start ? new Date(point.start).toLocaleString() : point.label;
-    return `<circle class="security-trend-point ${className}" cx="${padding + index * step}" cy="${height - padding - (values[index] / max) * (height - padding * 2)}" r="3"><title>${escapeHTML(`${date}: ${values[index]} ${label.toLowerCase()}`)}</title></circle>`;
+  svg.setAttribute("aria-hidden", "true");
+  const grid = Array.from({ length: tickCount + 1 }, (_, index) => {
+    const y = (index / tickCount) * height;
+    return `M0 ${y}H${width}`;
   }).join("");
-  svg.innerHTML = `<path class="security-trend-grid" d="M${padding} ${padding}H${width - padding} M${padding} ${height / 2}H${width - padding} M${padding} ${height - padding}H${width - padding}"/><polyline class="${className}" points="${coordinates.join(" ")}"/>${dots}<line class="security-trend-crosshair" x1="${padding}" y1="${padding}" x2="${padding}" y2="${height - padding}" hidden/><circle class="security-trend-highlight ${className}" cx="${padding}" cy="${height - padding}" r="4" hidden/><rect class="security-trend-hover-area" x="${padding}" y="${padding}" width="${width - padding * 2}" height="${height - padding * 2}"/>`;
-  container.append(svg);
+  const bars = points.map((point, index) => {
+    const barHeight = values[index] / scaleMax * height;
+    const x = index * slot + (slot - barWidth) / 2;
+    return `<rect class="security-trend-bar ${className}${point.partial ? " partial" : ""}" x="${x}" y="${height - barHeight}" width="${barWidth}" height="${barHeight}"/>`;
+  }).join("");
+  svg.innerHTML = `<path class="security-trend-grid" d="${grid}"/>${bars}<line class="security-trend-crosshair" x1="0" y1="0" x2="0" y2="${height}" hidden/><rect class="security-trend-hover-area" x="0" y="0" width="${width}" height="${height}"/>`;
+  plot.append(svg);
   const crosshair = svg.querySelector(".security-trend-crosshair");
-  const highlight = svg.querySelector(".security-trend-highlight");
   const tooltip = document.createElement("div");
   tooltip.className = "security-trend-tooltip";
   tooltip.hidden = true;
-  container.append(tooltip);
-  const setHoverPoint = (event) => {
-    const bounds = svg.getBoundingClientRect();
-    const relativeX = ((event.clientX - bounds.left) / Math.max(1, bounds.width)) * width;
-    const index = points.length === 1 ? 0 : Math.max(0, Math.min(points.length - 1, Math.round((relativeX - padding) / step)));
-    const x = padding + index * step;
-    const y = height - padding - (values[index] / max) * (height - padding * 2);
+  tooltip.setAttribute("role", "status");
+  plot.append(tooltip);
+  let activeIndex = 0;
+  const formatTime = (value, includeSeconds = false) => {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "Unknown time";
+    return date.toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", ...(includeSeconds ? { second: "2-digit" } : {}) });
+  };
+  const showPoint = (index) => {
+    activeIndex = Math.max(0, Math.min(points.length - 1, index));
+    const point = points[activeIndex];
+    const x = (activeIndex + .5) * slot;
     crosshair.setAttribute("x1", String(x));
     crosshair.setAttribute("x2", String(x));
-    crosshair.hidden = false;
-    highlight.setAttribute("cx", String(x));
-    highlight.setAttribute("cy", String(y));
-    highlight.hidden = false;
-    const date = points[index].start ? new Date(points[index].start).toLocaleString() : points[index].label;
-    tooltip.innerHTML = `<strong>${escapeHTML(date)}</strong><span>${values[index].toLocaleString()} ${escapeHTML(label.toLowerCase())}</span>`;
+    crosshair.removeAttribute("hidden");
+    const start = point.coverageStart || point.start;
+    const end = point.coverageEnd || point.end;
+    const interval = start && end ? `${formatTime(start, point.partial)} – ${formatTime(end, point.partial)}` : point.label;
+    tooltip.innerHTML = `<strong>${values[activeIndex].toLocaleString()} ${escapeHTML(label.toLowerCase())}</strong><span>${escapeHTML(interval)}</span>${point.partial ? '<span>Partial interval</span>' : ''}`;
     tooltip.hidden = false;
-    const xInPixels = (x / width) * bounds.width;
-    tooltip.style.left = `${Math.max(58, Math.min(bounds.width - 58, xInPixels))}px`;
+    const plotWidth = plot.getBoundingClientRect().width;
+    const halfTooltip = Math.min(tooltip.offsetWidth / 2, plotWidth / 2);
+    tooltip.style.left = `${Math.max(halfTooltip, Math.min(plotWidth - halfTooltip, x / width * plotWidth))}px`;
   };
-  svg.addEventListener("pointermove", setHoverPoint);
-  svg.addEventListener("pointerleave", () => {
-    crosshair.hidden = true;
-    highlight.hidden = true;
+  const hidePoint = () => {
+    crosshair.setAttribute("hidden", "");
     tooltip.hidden = true;
+  };
+  const showPointerPoint = (event) => {
+    const bounds = svg.getBoundingClientRect();
+    const relativeX = (event.clientX - bounds.left) / Math.max(1, bounds.width);
+    showPoint(Math.floor(relativeX * points.length));
+  };
+  plot.addEventListener("pointermove", showPointerPoint);
+  plot.addEventListener("pointerdown", showPointerPoint);
+  plot.addEventListener("pointerleave", hidePoint);
+  plot.addEventListener("focus", () => showPoint(activeIndex));
+  plot.addEventListener("blur", hidePoint);
+  plot.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    showPoint(activeIndex + (event.key === "ArrowRight" ? 1 : -1));
   });
   const labels = document.createElement("div");
   labels.className = "security-trend-labels";
-  const labelIndexes = [0, Math.floor((points.length - 1) / 2), points.length - 1];
-  labels.innerHTML = [...new Set(labelIndexes)].map((index) => `<span>${escapeHTML(points[index].label)}</span>`).join("");
-  container.append(labels);
+  const labelCount = Math.min(5, points.length);
+  const labelIndexes = Array.from({ length: labelCount }, (_, index) => labelCount === 1 ? 0 : Math.round(index * (points.length - 1) / (labelCount - 1)));
+  labels.innerHTML = labelIndexes.map((index) => {
+    const date = new Date(points[index].start);
+    const text = Number.isNaN(date.getTime()) ? points[index].label : date.toLocaleString(undefined, points.length > 25 ? { month: "short", day: "numeric" } : { hour: "2-digit", minute: "2-digit" });
+    return `<span>${escapeHTML(text)}</span>`;
+  }).join("");
+  const graph = document.createElement("div");
+  graph.className = "security-trend-graph";
+  graph.append(axis, plot);
+  const footer = document.createElement("div");
+  footer.className = "security-trend-footer";
+  footer.textContent = `${peak.toLocaleString()} peak per interval${points.some((point) => point.partial) ? " · Edge intervals are partial" : ""}${peak === 0 ? ` · No ${label.toLowerCase()} in this period` : ""}`;
+  container.append(graph, labels, footer);
 }
 
 function escapeHTML(value) {

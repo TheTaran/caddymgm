@@ -46,11 +46,14 @@ type securityOverviewRuleCounts struct {
 }
 
 type securityTrendPoint struct {
-	Label    string `json:"label"`
-	Start    string `json:"start"`
-	End      string `json:"end"`
-	Requests int    `json:"requests"`
-	Blocks   int    `json:"blocks"`
+	Label         string `json:"label"`
+	Start         string `json:"start"`
+	End           string `json:"end"`
+	CoverageStart string `json:"coverageStart"`
+	CoverageEnd   string `json:"coverageEnd"`
+	Partial       bool   `json:"partial,omitempty"`
+	Requests      int    `json:"requests"`
+	Blocks        int    `json:"blocks"`
 }
 
 type securityTrendSpec struct {
@@ -75,6 +78,32 @@ func securityTrendSpecForPeriod(period string) (string, securityTrendSpec, error
 	default:
 		return "", securityTrendSpec{}, errors.New("period must be 1h, 6h, 1d, 7d, or 30d")
 	}
+}
+
+// securityTrendBuckets marks the two edge buckets when the requested rolling
+// window covers only part of the interval; values are counts, not rates.
+func securityTrendBuckets(now time.Time, spec securityTrendSpec) (time.Time, []securityTrendPoint) {
+	windowStart := now.Add(-spec.window)
+	bucketStart := windowStart.Truncate(spec.bucketDuration)
+	bucketCount := int(now.Sub(bucketStart)/spec.bucketDuration) + 1
+	points := make([]securityTrendPoint, bucketCount)
+	for index := range points {
+		start := bucketStart.Add(time.Duration(index) * spec.bucketDuration)
+		end := start.Add(spec.bucketDuration)
+		coverageStart, coverageEnd := start, end
+		if coverageStart.Before(windowStart) {
+			coverageStart = windowStart
+		}
+		if coverageEnd.After(now) {
+			coverageEnd = now
+		}
+		points[index] = securityTrendPoint{
+			Label: start.Format(spec.labelFormat), Start: start.Format(time.RFC3339), End: end.Format(time.RFC3339),
+			CoverageStart: coverageStart.Format(time.RFC3339Nano), CoverageEnd: coverageEnd.Format(time.RFC3339Nano),
+			Partial: coverageStart.After(start) || coverageEnd.Before(end),
+		}
+	}
+	return bucketStart, points
 }
 
 type securityTopIP struct {
@@ -156,7 +185,7 @@ func (a *App) securityOverview(period, selectedSiteID string, includeAllEvents b
 	if a.demoData {
 		return demoSecurityOverview(now, trendSpec, includeAllEvents), nil
 	}
-	cutoff := now.Add(-trendSpec.window).Unix()
+	cutoff := now.Add(-trendSpec.window)
 	a.mu.Lock()
 	sites, _, _, err := a.load()
 	defaults := a.settings.WebProtection
@@ -182,15 +211,9 @@ func (a *App) securityOverview(period, selectedSiteID string, includeAllEvents b
 	overview := securityOverview{RuleCounts: securityOverviewRuleCounts{
 		SelectedCountries: len(defaults.BlockedCountries), ManualBlockedIPs: len(defaults.BlockedIPs), AllowedIPs: len(defaults.AllowedIPs), ExternalBlockedIPs: len(external),
 	}}
-	bucketStart := now.Add(-trendSpec.window).Truncate(trendSpec.bucketDuration)
-	bucketCount := int(now.Sub(bucketStart)/trendSpec.bucketDuration) + 1
+	bucketStart, trends := securityTrendBuckets(now, trendSpec)
 	overview.TrendInterval = trendSpec.intervalLabel
-	overview.Trends = make([]securityTrendPoint, bucketCount)
-	for index := range overview.Trends {
-		start := bucketStart.Add(time.Duration(index) * trendSpec.bucketDuration)
-		end := start.Add(trendSpec.bucketDuration)
-		overview.Trends[index] = securityTrendPoint{Label: start.Format(trendSpec.labelFormat), Start: start.Format(time.RFC3339), End: end.Format(time.RFC3339)}
-	}
+	overview.Trends = trends
 	topIPs := map[string]securityTopIP{}
 	for _, site := range sites {
 		if selectedSiteID != "" && site.ID != selectedSiteID {
@@ -208,16 +231,17 @@ func (a *App) securityOverview(period, selectedSiteID string, includeAllEvents b
 			if json.Unmarshal([]byte(line), &record) != nil || record.Status == 0 {
 				continue
 			}
-			if int64(record.Timestamp) < cutoff {
+			recordTime := time.Unix(0, int64(record.Timestamp*float64(time.Second)))
+			if recordTime.Before(cutoff) || recordTime.After(now) {
 				continue
-			}
-			bucket := int(time.Unix(int64(record.Timestamp), 0).Sub(bucketStart) / trendSpec.bucketDuration)
-			if bucket >= 0 && bucket < len(overview.Trends) {
-				overview.Trends[bucket].Requests++
 			}
 			address, hasAddress := securityRecordAddress(record)
 			if hideLocalIPs && hasAddress && isLocalDashboardAddress(address) {
 				continue
+			}
+			bucket := int(recordTime.Sub(bucketStart) / trendSpec.bucketDuration)
+			if bucket >= 0 && bucket < len(overview.Trends) {
+				overview.Trends[bucket].Requests++
 			}
 			overview.Requests++
 			if record.Status >= 400 && record.Status < 500 {

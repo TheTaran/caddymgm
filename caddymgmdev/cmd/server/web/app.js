@@ -338,7 +338,7 @@ const auxiliarySort = {
 };
 const tableFilters = {
   dashboard: { protocol: "all", visibility: "all", mode: "all", upstreamTls: "all", status: "all", auth: "all", comment: "" },
-  certificates: { issuer: "", expires: "all", status: "all" },
+  certificates: { domain: "", issuer: "", expires: "all", status: "all" },
   "service-logs": { type: "", message: "", status: "" },
   "site-logs": { method: "all", path: "", status: "" },
   "oidc-logs": { type: "", user: "", ip: "", site: "", status: "" },
@@ -1700,10 +1700,12 @@ function sortedCertificates() {
   const filters = tableFilters.certificates;
   const tlsSites = sites.filter((site) => {
     if (!site.tlsMode || site.tlsMode === "off") return false;
+    const domain = String(site.address || "").toLowerCase();
     const issuer = certificateIssuerName(site).toLowerCase();
     const expiry = site.certificateExpiresAt ? "known" : "unknown";
     const status = site.enabled ? "active" : "disabled";
-    return (!filters.issuer || issuer.includes(filters.issuer))
+    return (!filters.domain || domain.includes(filters.domain))
+      && (!filters.issuer || issuer.includes(filters.issuer))
       && (filters.expires === "all" || expiry === filters.expires)
       && (filters.status === "all" || status === filters.status);
   });

@@ -45,7 +45,7 @@ func (a *App) handleMCP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result, err := a.mcpResult(r, request, token)
-	a.recordMCPRequest(token.ID, request.Params, err == nil, result)
+	a.recordMCPRequest(token.ID, request.Method, request.Params, err == nil, result)
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"jsonrpc": "2.0", "id": request.ID, "error": map[string]any{"code": -32602, "message": err.Error()}})
 		return
@@ -1280,8 +1280,13 @@ func mcpScopeAllowed(token MCPToken, scope string) bool {
 	return false
 }
 
-func (a *App) recordMCPRequest(tokenID string, params map[string]any, success bool, result any) {
-	tool, _ := params["name"].(string)
+func (a *App) recordMCPRequest(tokenID, method string, params map[string]any, success bool, result any) {
+	tool := method
+	if method == "tools/call" {
+		if name, ok := params["name"].(string); ok && name != "" {
+			tool = name
+		}
+	}
 	content, _ := json.Marshal(result)
 	a.mu.Lock()
 	defer a.mu.Unlock()

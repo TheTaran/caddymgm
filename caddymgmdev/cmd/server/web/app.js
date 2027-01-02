@@ -358,6 +358,23 @@ let editingMCPTokenID = "";
 let latestSiteLogs = [];
 let latestServiceLogs = [];
 let latestOIDCLogs = [];
+let latestMCPLogs = [];
+let mcpLogVisibleLimit = 50;
+const mcpLogFilter = document.querySelector("#mcp-log-filter");
+const mcpLogToken = document.querySelector("#mcp-log-token");
+const mcpLogMore = document.querySelector("#mcp-log-more");
+mcpLogToken.addEventListener("change", () => {
+  mcpLogVisibleLimit = 50;
+  renderMCPLogs();
+});
+mcpLogFilter.addEventListener("input", () => {
+  mcpLogVisibleLimit = 50;
+  renderMCPLogs();
+});
+mcpLogMore.addEventListener("click", () => {
+  mcpLogVisibleLimit += 50;
+  renderMCPLogs();
+});
 let latestProtectionEvents = [];
 let latestGeoTopIPs = [];
 let latestServiceLogsAvailable = true;
@@ -605,6 +622,10 @@ function showLogsTab(name, focus = false) {
   if (name === "service") loadServiceLogs();
   if (name === "websites") loadLogs();
   if (name === "oidc") loadOIDCLogs();
+  if (name === "mcp") {
+    mcpLogVisibleLimit = 50;
+    loadMCPLogs();
+  }
   if (name === "web-protection") loadProtectionEvents();
 }
 
@@ -2306,6 +2327,52 @@ async function loadOIDCLogs() {
   } catch (err) { setStatus(err.message); }
 }
 
+async function loadMCPLogs() {
+  try {
+    const data = await request("/api/logs?source=mcp");
+    latestMCPLogs = data.logs || [];
+    const selected = mcpLogToken.value;
+    const names = [...(data.tokenNames || [])];
+    if (latestMCPLogs.some((entry) => entry.tokenName === "Revoked or unknown")) names.push("Revoked or unknown");
+    mcpLogToken.replaceChildren(new Option("All token names", ""));
+    for (const name of new Set(names)) mcpLogToken.add(new Option(name, name));
+    if (names.includes(selected)) mcpLogToken.value = selected;
+    renderMCPLogs();
+  } catch (err) { setStatus(err.message); }
+}
+
+function renderMCPLogs() {
+  const list = document.querySelector("#mcp-log-list");
+  const query = mcpLogFilter.value.trim().toLowerCase();
+  const entries = latestMCPLogs.filter((entry) =>
+    (!mcpLogToken.value || entry.tokenName === mcpLogToken.value) &&
+    [entry.tool, entry.success ? "success" : "failed"].some((value) =>
+      String(value || "").toLowerCase().includes(query)));
+  list.replaceChildren();
+  if (!entries.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty-state";
+    empty.textContent = query || mcpLogToken.value ? "No MCP requests match the filters." : "No authenticated MCP requests recorded yet.";
+    list.append(empty);
+  }
+  for (const entry of entries.slice(0, mcpLogVisibleLimit)) {
+    const row = document.createElement("div");
+    row.className = "log-row mcp-log-row";
+    const time = document.createElement("time");
+    const date = new Date(entry.time);
+    time.textContent = date.toLocaleString();
+    row.append(time);
+    for (const value of [entry.tokenName, entry.tool || "Unknown", entry.success ? "Success" : "Failed", entry.bytes]) {
+      const cell = document.createElement("span");
+      cell.textContent = String(value ?? "-");
+      row.append(cell);
+    }
+    row.children[3].className = entry.success ? "log-status badge" : "log-status badge off";
+    list.append(row);
+  }
+  syncLogToggle(mcpLogMore, entries.length, mcpLogVisibleLimit);
+}
+
 function renderOIDCLogs(logs) {
   latestOIDCLogs = logs;
   els.oidcLogList.innerHTML = "";
@@ -2440,6 +2507,7 @@ function syncLogPolling() {
     loadServiceLogs();
     loadOIDCLogs();
     loadProtectionEvents();
+    if (document.querySelector("#logs-tab-mcp").getAttribute("aria-selected") === "true") loadMCPLogs();
     if (els.logSiteFilter.value) {
       loadLogs();
     }

@@ -1073,6 +1073,38 @@ func (a *App) handleLogs(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
+	if source == "mcp" {
+		names := make(map[string]string, len(a.settings.MCPTokens))
+		tokenNames := make([]string, 0, len(a.settings.MCPTokens))
+		seenNames := make(map[string]bool)
+		for _, token := range a.settings.MCPTokens {
+			names[token.ID] = token.Name
+			if token.Name != "" && !seenNames[token.Name] {
+				tokenNames = append(tokenNames, token.Name)
+				seenNames[token.Name] = true
+			}
+		}
+		sort.Strings(tokenNames)
+		type mcpLogEntry struct {
+			TokenName string `json:"tokenName"`
+			Time    string `json:"time"`
+			Tool    string `json:"tool"`
+			Success bool   `json:"success"`
+			Bytes   int    `json:"bytes"`
+		}
+		entries := make([]mcpLogEntry, 0, len(a.settings.MCPRequests))
+		for i := len(a.settings.MCPRequests) - 1; i >= 0; i-- {
+			entry := a.settings.MCPRequests[i]
+			name := names[entry.TokenID]
+			if name == "" {
+				name = "Revoked or unknown"
+			}
+			entries = append(entries, mcpLogEntry{TokenName: name, Time: entry.Time, Tool: entry.Tool, Success: entry.Success, Bytes: entry.Bytes})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"logs": entries, "tokenNames": tokenNames})
+		return
+	}
+
 	if source == "oidc" {
 		entries := a.readOIDCAuditLogsLocked()
 		sort.SliceStable(entries, func(i, j int) bool { return entries[i].Time > entries[j].Time })

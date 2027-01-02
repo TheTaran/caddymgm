@@ -571,8 +571,19 @@
             <button type="button" class="logs-tab settings-tab" role="tab" id="logs-tab-websites" aria-controls="logs-panel-websites" aria-selected="false" tabindex="-1" data-logs-tab="websites">Website Logs</button>
             <button type="button" class="logs-tab settings-tab" role="tab" id="logs-tab-web-protection" aria-controls="logs-panel-web-protection" aria-selected="false" tabindex="-1" data-logs-tab="web-protection">Web Protection</button>
             <button type="button" class="logs-tab settings-tab" role="tab" id="logs-tab-oidc" aria-controls="logs-panel-oidc" aria-selected="false" tabindex="-1" data-logs-tab="oidc">OIDC Logs</button>
+            <button type="button" class="logs-tab settings-tab" role="tab" id="logs-tab-mcp" aria-controls="logs-panel-mcp" aria-selected="false" tabindex="-1" data-logs-tab="mcp">MCP Logs</button>
           </div>
           <div class="logs-tab-content settings-tab-content">
+            <section id="logs-panel-mcp" class="panel-card logs-panel" role="tabpanel" aria-labelledby="logs-tab-mcp" data-logs-panel="mcp" hidden>
+              <div class="panel-heading"><h2><span>MCP Server Logs</span></h2><span>Authenticated MCP requests</span></div>
+              <label class="filter-row">Token name<select id="mcp-log-token"><option value="">All token names</option></select></label>
+              <label class="filter-row">Search<input id="mcp-log-filter" type="search" placeholder="Tool or status" /></label>
+              <div class="log-head mcp-log-head">
+                <span>Time</span><span>Token name</span><span>Tool / Method</span><span>Status</span><span>Response bytes</span>
+              </div>
+              <div id="mcp-log-list" class="log-list"></div>
+              <div class="log-actions"><button id="mcp-log-more" type="button" class="secondary" hidden>Show more</button></div>
+            </section>
             <section id="logs-panel-service" class="panel-card logs-panel" role="tabpanel" aria-labelledby="logs-tab-service" data-logs-panel="service">
               <div class="panel-heading"><h2><span>Caddy Service Log</span></h2><span>Realtime service log</span></div>
               <div class="log-stream-label"><span>Service</span><strong>Caddy</strong></div>

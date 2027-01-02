@@ -1623,6 +1623,11 @@ legend {
   grid-template-columns: 86px 150px 170px 180px 210px 180px;
 }
 
+.mcp-log-head,
+.log-row.mcp-log-row {
+  grid-template-columns: 180px minmax(140px, 1fr) minmax(160px, 1fr) 100px 140px;
+}
+
 .protection-log-head,
 .log-row.protection-log-row {
   grid-template-columns: 130px 155px minmax(180px, 1fr) 150px 140px 110px;

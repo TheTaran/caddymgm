@@ -1087,10 +1087,10 @@ func (a *App) handleLogs(w http.ResponseWriter, r *http.Request) {
 		sort.Strings(tokenNames)
 		type mcpLogEntry struct {
 			TokenName string `json:"tokenName"`
-			Time    string `json:"time"`
-			Tool    string `json:"tool"`
-			Success bool   `json:"success"`
-			Bytes   int    `json:"bytes"`
+			Time      string `json:"time"`
+			Tool      string `json:"tool"`
+			Success   bool   `json:"success"`
+			Bytes     int    `json:"bytes"`
 		}
 		entries := make([]mcpLogEntry, 0, len(a.settings.MCPRequests))
 		for i := len(a.settings.MCPRequests) - 1; i >= 0; i-- {
